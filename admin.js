@@ -131,7 +131,7 @@ const INSTRUMENT_PATTERNS = [
   [/^(violins?|vlns?|vn|vl)\.?\s*(2|ii)$/i, "Violin II"],
   [/^(violas?|vla|va)\b/i, "Viola"],
   [/^(violon)?cellos?\b|^(vc|vlc)\b/i, "Cello"],
-  [/^(contrabass|double ?bass(es)?|kontrabass|basses|cb|db)\b|^bass$/i, "Double Bass"],
+  [/^(contrabass(es)?|double ?bass(es)?|kontrabass|basses|cb|db)\b|^bass$/i, "Double Bass"],
   [/^(piccolo|picc)\b/i, "Piccolo"],
   [/^(flutes?|fl)\b/i, "Flute"],
   [/^(cor anglais|english horn)\b/i, "Cor Anglais"],
@@ -146,7 +146,9 @@ const INSTRUMENT_PATTERNS = [
   [/^(trombones?|tbn|trb)\b/i, "Trombone"],
   [/^tuba\b/i, "Tuba"],
   [/^(timpani|timp)\b/i, "Timpani"],
-  [/^(percussion|perc|drums?|snare|cymbals?|glockenspiel|xylophone|triangle)\b/i, "Percussion"],
+  [/^(glockenspiel|glock)\b/i, "Glockenspiel"],
+  [/^(xylophone|xyl)\b/i, "Xylophone"],
+  [/^(percussion|perc|drums?|snare|cymbals?|triangle)\b/i, "Percussion"],
   [/^harp\b/i, "Harp"],
   [/^(piano|pno)\b/i, "Piano"],
 ];
@@ -176,6 +178,27 @@ function splitScore(xmlText) {
     title: (root.querySelector(":scope > work > work-title") ?? root.querySelector(":scope > movement-title"))?.textContent.trim() ?? "",
     composer: root.querySelector(':scope > identification > creator[type="composer"]')?.textContent.trim() ?? "",
   };
+  // MuseScore only writes the tempo into some parts (the top one, and the top of some groups).
+  // Every part needs it for playback, so parts without one get a copy of the first part's.
+  const isTempo = direction => direction.querySelector(":scope > sound[tempo]");
+  const tempoSource = [...root.querySelectorAll(":scope > part")]
+    .find(part => [...part.querySelectorAll("measure > direction")].some(isTempo));
+  const addTempo = singleRoot => {
+    const part = singleRoot.querySelector(":scope > part");
+    if (!tempoSource || [...part.querySelectorAll("measure > direction")].some(isTempo)) return;
+    for (const source of tempoSource.querySelectorAll(":scope > measure")) {
+      const directions = [...source.querySelectorAll(":scope > direction")].filter(isTempo);
+      const measure = part.querySelector(`:scope > measure[number="${source.getAttribute("number")}"]`);
+      if (!directions.length || !measure) continue;
+      // Before the bar's first note, after its <attributes> (key, time, clef).
+      const before = measure.querySelector(":scope > note, :scope > backup, :scope > forward");
+      for (const d of directions) {
+        const copy = measure.ownerDocument.importNode(d, true);
+        copy.querySelector(":scope > staff")?.remove();
+        measure.insertBefore(copy, before);
+      }
+    }
+  };
   const parts = [...root.querySelectorAll(":scope > part")].map(part => {
     const id = part.getAttribute("id");
     const single = doc.cloneNode(true);
@@ -184,6 +207,7 @@ function splitScore(xmlText) {
     const list = singleRoot.querySelector(":scope > part-list");
     [...list.children].forEach(c => { if (!(c.tagName === "score-part" && c.getAttribute("id") === id)) c.remove(); });
     const scorePart = list.querySelector("score-part");
+    addTempo(singleRoot);
     const name = (scorePart.querySelector("part-name")?.textContent
       || scorePart.querySelector("instrument-name")?.textContent || id).trim();
     // XMLSerializer drops the <?xml?> declaration, which the score display needs.

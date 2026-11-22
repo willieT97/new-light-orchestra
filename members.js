@@ -238,10 +238,19 @@ async function partXml(piece, part) {
   return part.full ? fullScoreXml(piece) : loadPart(part.file_path);
 }
 
-// Stitches a piece's single-part files into one score, in orchestral order, each stave
-// named after its instrument. Parts may come from different files, so ids are renumbered.
+// Parts split from one full score keep that score's order (their files are numbered
+// "-<upload time>-<position>"). Parts uploaded one at a time go in orchestral order.
+function fullScoreOrder(parts) {
+  const position = p => p.file_path.match(/-(\d{10,})-(\d+)\.musicxml$/);
+  if (!parts.every(position)) return [...parts].sort(scoreOrder);
+  const key = p => position(p).slice(1).map(Number);
+  return [...parts].sort((a, b) => key(a)[0] - key(b)[0] || key(a)[1] - key(b)[1]);
+}
+
+// Stitches a piece's single-part files into one score, each stave named after its
+// instrument. Parts may come from different files, so ids are renumbered.
 async function fullScoreXml(piece) {
-  const parts = [...piece.parts].sort(scoreOrder);
+  const parts = fullScoreOrder(piece.parts);
   const texts = await Promise.all(parts.map(p => loadPart(p.file_path)));
   const docs = texts.map(t => new DOMParser().parseFromString(withDeclaration(t), "application/xml"));
   const sources = docs.map(d => [d.querySelector("part-list > score-part"), d.querySelector("score-partwise > part")]);
@@ -267,6 +276,11 @@ async function fullScoreXml(piece) {
     list.append(sp);
     root.append(pt);
   });
+  // Every part carries the tempo marking (for playback); the score shows it once, at the top.
+  const tempoMarks = [...root.querySelectorAll(":scope > part")].map(pt =>
+    [...pt.querySelectorAll(":scope > measure > direction")].filter(d => d.querySelector(":scope > sound[tempo], metronome")));
+  const shown = tempoMarks.findIndex(marks => marks.length);
+  tempoMarks.forEach((marks, i) => { if (i !== shown) marks.forEach(d => d.remove()); });
   return withDeclaration(new XMLSerializer().serializeToString(base));  // adds <?xml?> only if missing
 }
 
@@ -307,11 +321,13 @@ async function selectPart(piece, part) {
     // The page header above already shows the title and composer, so the music shows neither.
     // A full score names each stave down the left.
     autoResize: true, drawTitle: false, drawComposer: false, drawLyricist: false, drawPartNames: Boolean(part.full), followCursor: true,
+    // Short names (Fl., Cl.) on later lines would overlap the clefs: the display leaves no room for them.
+    drawPartAbbreviations: false,
   });
   try {
     // The score display only accepts text that starts with the <?xml?> declaration;
     // parts split from a full score before this was fixed don't have it.
-    await osmd.load(withDeclaration(xml));
+    await osmd.load(forDisplay(xml));
     useLibraryDetails(osmd, piece, part);
     osmd.zoom = SCREEN_ZOOM;
     osmd.render();
@@ -320,6 +336,54 @@ async function selectPart(piece, part) {
     $("score").replaceChildren(el("p", { className: "error",
       textContent: `The music couldn't be displayed (${err.message}). Playback and download still work.` }));
   }
+}
+
+// Tidies a part for the score display (playback still uses the file as it is):
+//  - An instrument written an octave or two away from where it sounds (glockenspiel,
+//    piccolo, double bass) keeps its key: the display drops the key signature when it
+//    sees an octave-only transposition, so that's left out. Notes stay as written.
+//  - A stave MuseScore hides because it's empty (a harp's unused bass stave) stays hidden.
+//  - Glissandos show: MuseScore writes them as <glissando>, but the display only draws <slide>.
+function forDisplay(xml) {
+  const doc = new DOMParser().parseFromString(withDeclaration(xml), "application/xml");
+  if (doc.querySelector("parsererror")) return withDeclaration(xml);
+
+  doc.querySelectorAll("notations > glissando").forEach(g => {
+    const slide = doc.createElement("slide");
+    for (const { name, value } of g.attributes) slide.setAttribute(name, value);
+    g.replaceWith(slide);
+  });
+
+  doc.querySelectorAll("transpose").forEach(t => {
+    if (!Number(t.querySelector("chromatic")?.textContent ?? 0)) t.remove();
+  });
+
+  for (const part of doc.querySelectorAll("score-partwise > part")) {
+    const hidden = new Set([...part.querySelectorAll('attributes > staff-details[print-object="no"]')]
+      .map(d => d.getAttribute("number")));
+    const staffOf = node => node.querySelector(":scope > staff")?.textContent ?? "1";
+    const empty = [...hidden].filter(n => ![...part.querySelectorAll("note")]
+      .some(note => staffOf(note) === n && !note.querySelector("rest")));
+    if (!empty.length || empty.includes("1")) continue;
+    const keep = n => !empty.includes(n);
+    // Renumber the staves that stay (1, 2, 3 → 1, 2) and drop everything on the hidden ones.
+    const kept = [...new Set([...part.querySelectorAll("staff")].map(s => s.textContent).concat("1"))]
+      .filter(keep).sort((a, b) => a - b);
+    const renumber = n => String(kept.indexOf(n) + 1);
+    part.querySelectorAll("note, forward").forEach(n => { if (!keep(staffOf(n))) n.remove(); });
+    part.querySelectorAll("direction").forEach(d => { if (!keep(staffOf(d))) d.querySelector(":scope > staff").textContent = "1"; });
+    part.querySelectorAll("clef[number], staff-details[number], staff-layout[number]").forEach(e => {
+      const n = e.getAttribute("number");
+      if (keep(n)) e.setAttribute("number", renumber(n)); else e.remove();
+    });
+    part.querySelectorAll("staff").forEach(s => { s.textContent = renumber(s.textContent); });
+    part.querySelectorAll("attributes > staves").forEach(s => { s.textContent = String(kept.length); });
+    // A <backup> with nothing after it in the bar is left over from the removed stave.
+    part.querySelectorAll("measure").forEach(m => {
+      while (m.lastElementChild?.tagName === "backup") m.lastElementChild.remove();
+    });
+  }
+  return withDeclaration(new XMLSerializer().serializeToString(doc));
 }
 
 // The score display only accepts text that starts with the <?xml?> declaration;
@@ -359,10 +423,10 @@ async function withA4Pages(use) {
     const pageView = new opensheetmusicdisplay.OpenSheetMusicDisplay(box, {
       autoResize: false, backend: "svg", pageFormat: "A4_P", pageBackgroundColor: "#FFFFFF",
       // The instrument goes in the top-left corner instead (see cornerLabel), not under the title.
-      drawTitle: true, drawSubtitle: false, drawComposer: true, drawLyricist: false, drawPartNames: Boolean(part.full),
+      drawTitle: true, drawSubtitle: false, drawComposer: true, drawLyricist: false, drawPartNames: Boolean(part.full), drawPartAbbreviations: false,
       drawMetronomeMarks: false,  // their "= 100" text doesn't survive the PDF conversion
     });
-    await pageView.load(withDeclaration(await partXml(piece, part)));
+    await pageView.load(forDisplay(await partXml(piece, part)));
     useLibraryDetails(pageView, piece, part);
     pageView.render();
     const pages = [...box.querySelectorAll("svg")];

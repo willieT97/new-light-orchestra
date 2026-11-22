@@ -15,7 +15,8 @@ const sb = window.supabase && !SUPABASE_URL.includes("YOUR-PROJECT")
 // Standard instrument names. Members and parts must use the same name to match up.
 const INSTRUMENTS = [
   "Piccolo", "Flute", "Oboe", "Cor Anglais", "Clarinet", "Bass Clarinet", "Bassoon", "Contrabassoon",
-  "Horn", "Trumpet", "Trombone", "Bass Trombone", "Tuba", "Timpani", "Percussion", "Harp", "Piano",
+  "Horn", "Trumpet", "Trombone", "Bass Trombone", "Tuba", "Timpani", "Percussion", "Glockenspiel", "Xylophone",
+  "Harp", "Piano",
   "Violin I", "Violin II", "Viola", "Cello", "Double Bass",
 ];
 
