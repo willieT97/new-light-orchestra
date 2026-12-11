@@ -65,13 +65,30 @@
       <div class="eyebrow">Concerts &amp; events</div>
       <h2>Upcoming performances</h2>
       <div class="grid">
-        <article class="card concert">
+        <!-- Each concert has data-date (year-month-day). It disappears by itself the day after,
+             and the "No concerts scheduled" card shows again once none are left. -->
+        <article class="card concert" data-date="2026-12-13">
+          <span class="date">Sun 13 Dec 2026 · 6pm</span>
+          <h3>Service at the Methodist Church</h3>
+          <p class="muted">Methodist Church, Portlaoise</p>
+        </article>
+        <article class="card concert" data-date="2026-12-20">
+          <a class="concert-poster" href="posters/christmas-carols-2026-12-20.jpg" target="_blank" rel="noopener">
+            <img src="posters/christmas-carols-2026-12-20.jpg" alt="Poster: Christmas Carols with St Peter &amp; Paul's Children's Choir and New Light Orchestra, Sunday 20 December, 3pm" loading="lazy">
+          </a>
+          <span class="date">Sun 20 Dec 2026 · 3pm</span>
+          <h3>Christmas Carols</h3>
+          <p>With St Peter &amp; Paul's Children's Choir, directed by Sarah Troy, and New Light Orchestra, directed by William Troy. Accompanied by Mary Wisely.</p>
+          <p class="muted">St Peter &amp; Paul's Parish Church, Portlaoise</p>
+          <a class="btn small ghost" href="posters/christmas-carols-2026-12-20.jpg" target="_blank" rel="noopener">View poster</a>
+        </article>
+        <article class="card concert" id="no-concerts" hidden>
           <h3>No concerts scheduled yet</h3>
-          <p class="muted">We're busy rehearsing for our first performance. Join the mailing list to hear as soon as a date is announced.</p>
+          <p class="muted">Join the mailing list to hear as soon as a date is announced.</p>
           <a class="btn small ghost" href="#contact">Join the mailing list</a>
         </article>
-        <!-- To add a concert, copy this card above and fill it in:
-        <article class="card concert">
+        <!-- To add a concert, copy this card above the "No concerts" card and fill it in:
+        <article class="card concert" data-date="2026-12-12">
           <span class="date">Sat 12 Dec 2026 · 7:30pm</span>
           <h3>Concert name</h3>
           <p class="muted">Venue name, address</p>
@@ -201,6 +218,12 @@
         save: f => sb.from("mailing_list").insert({ email: f.email.value.trim().toLowerCase() }),
       },
     };
+    // Concerts disappear the day after they happen; with none left, say so.
+    const today = new Date().toLocaleDateString("en-CA");  // year-month-day, like data-date
+    const concerts = [...document.querySelectorAll(".concert[data-date]")];
+    concerts.forEach(c => { if (c.dataset.date < today) c.remove(); });
+    document.getElementById("no-concerts").hidden = concerts.some(c => c.isConnected);
+
     // The next four rehearsals, worked out from today's date.
     document.getElementById("rehearsal-list").replaceChildren(...nextRehearsals(4).map((d, i) =>
       el("li", {}, el("span", { textContent: `${rehearsalDate(d)} · ${REHEARSAL.start}–${REHEARSAL.end}` }),

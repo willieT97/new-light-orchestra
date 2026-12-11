@@ -49,14 +49,25 @@ function el(tag, props = {}, ...children) {
 // themselves, so the dates never go out of date.
 const REHEARSAL = { weekday: 2, start: "6:30", end: "7:45pm", endHour: 19, endMinute: 45 };  // 2 = Tuesday
 
-// The next `count` rehearsal dates. Today counts until the rehearsal has finished.
+// Breaks with no rehearsals (year-month-day, first and last day included). Add more as needed.
+const NO_REHEARSALS = [
+  { from: "2026-12-21", to: "2026-12-31" },  // Christmas
+];
+
+// The next `count` rehearsal dates, skipping breaks. Today counts until the rehearsal has finished.
 function nextRehearsals(count, now = new Date()) {
   const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const finished = now.getHours() * 60 + now.getMinutes() >= REHEARSAL.endHour * 60 + REHEARSAL.endMinute;
   let ahead = (REHEARSAL.weekday - day.getDay() + 7) % 7;
   if (ahead === 0 && finished) ahead = 7;
   day.setDate(day.getDate() + ahead);
-  return Array.from({ length: count }, (_, i) => new Date(day.getFullYear(), day.getMonth(), day.getDate() + 7 * i));
+  const dates = [];
+  while (dates.length < count) {
+    const key = day.toLocaleDateString("en-CA");  // year-month-day
+    if (!NO_REHEARSALS.some(b => key >= b.from && key <= b.to)) dates.push(new Date(day));
+    day.setDate(day.getDate() + 7);
+  }
+  return dates;
 }
 
 // "Tue 17 Nov"
